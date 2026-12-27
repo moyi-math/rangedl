@@ -1,0 +1,87 @@
+# PIXELDL · 像素风下载器
+
+一个按 IDM 原理（HTTP Range 动态分段 + 连接复用 + 断点续传）实现的 Windows 桌面下载器，
+界面全部用 tkinter Canvas 自绘成 8-bit 像素风格（像素字体、斜角按钮、分段彩色进度条）。
+
+![PIXELDL 界面预览](assets/ui_preview.png)
+
+## 特性
+
+- **动态分段多线程下载**：初始 1 段，新连接可用时把最大未完成段对半切分（in-half division），
+  连接下完后复用去帮慢段，不重新建连。
+- **断点续传**：每 ~0.5s 保存每段位置到 `保存目录/.pixeldl/<文件名>.json`，
+  退出/暂停/断电后重新添加同一 URL 会自动从断点继续。
+- **分段彩色进度条**：每一段用不同颜色显示（IDM 风格），能直观看到每个连接的进度。
+- **多任务列表**：暂停 / 继续 / 删除 / 错误重试，速度、ETA、进度实时刷新。
+- **线程数可调**：1～32 并发连接，运行中即时生效，保存在 `config.json`。
+- **零依赖运行**：只用 Python 标准库（tkinter + http.client），无需 pip 安装任何包。
+- **像素字体**：随项目附带 Fusion Pixel 12px（中文，OFL）与 Press Start 2P（拉丁，OFL），
+  运行时注册到进程，不用安装到系统。
+- **支持 HTTP/HTTPS**：不支持 Range 的服务器退回单连接顺序下载，仍可完成。
+
+## 运行
+
+需要 Python 3.10+（开发环境 Python 3.13），tkinter 为标准库自带。
+
+- 双击 `run.bat`（用 `pythonw` 启动，无控制台窗口）
+- 或命令行：`python app.py`
+
+演示模式（不联网，假数据）：`set PIXELDL_DEMO=1 && python app.py`
+
+## 使用
+
+1. 在 **URL** 栏粘贴下载链接（`http://` 或 `https://`），回车或点「开始下载」。
+2. **DIR** 栏是保存目录，默认 `C:\Users\<你>\Downloads`，可点「选择目录」修改。
+3. 顶部横幅右侧的 `- 08 +` 调整并发线程数（1～32）。
+4. 每个任务行右下角：
+   - `暂停` / `开始`：暂停当前任务或继续/重试；
+   - `✕`：移除任务（未完成的任务会删除已下载的临时文件；已完成的任务只从列表移除）。
+5. 底部状态栏显示任务统计；左下角显示单个任务速度，横幅右上角显示总速度。
+
+## 下载原理（与 IDM 相同）
+
+1. **探测**：先发一个 `Range: bytes=0-0` 请求探测总大小与是否支持分段（`206` + `Content-Range`）。
+2. **动态分段**：初始只有一个覆盖全文件的段。启动 `N` 个 worker 线程后，每个 worker 发现
+   最大未完成段的剩余量 >= 2×最小段（256KB）就对半切开，取后半段下载；否则接着下当前段。
+3. **连接复用**：worker 下完自己那一段后不退出，继续回来帮其它慢段，不重新建立线程/连接。
+4. **按偏移写盘**：提前 `truncate` 出完整大小，每个 worker 用独立文件句柄按自己的字节偏移写入。
+5. **断点续传**：定期把每段的 `pos` 写进 `.pixeldl/<文件名>.json`；恢复时读回 segments 继续下。
+6. **速度 / ETA**：按最近 1 秒窗口统计字节增量并平滑，ETA = 剩余字节 / 速度。
+
+> 它不会突破你的总带宽上限。多线程提速的本质是：单条 TCP 连接受拥塞窗口 / RTT 限制跑不满带宽时，
+> 多条连接并行聚合出更高吞吐。服务器不支持 Range 或总带宽已打满时不会更快。
+
+## 目录结构
+
+```
+pixel-downloader/
+├─ app.py              # 像素风 tkinter 界面
+├─ engine.py           # 下载引擎（多线程 Range / 动态分段 / 断点续传）
+├─ test_engine.py      # 引擎自测（本地 HTTP Range 服务器）
+├─ run.bat             # 双击启动
+├─ assets/
+│  ├─ fonts/           # Fusion Pixel 12px (OFL) + Press Start 2P (OFL)
+│  ├─ icon.ico
+│  ├─ ui_preview.png
+│  └─ ui_empty.png
+├─ config.json         # 运行后生成：线程数、上次保存目录
+└─ README.md
+```
+
+## 断点续传数据
+
+- 位置：`<保存目录>/.pixeldl/<文件名>.json`，记录 `url`、`total`、`segments[start,end,pos]`。
+- 任务正常完成或点「删除」后自动清除该元数据。
+- 下次在同一个保存目录添加同一 URL，会自动发现断点并继续下载。
+
+## 字体许可
+
+- **Fusion Pixel Font 12px**（TakWolf）— SIL Open Font License 1.1，见 `assets/fonts/OFL-fusion-pixel.txt`
+- **Press Start 2P**（CodeMan38）— SIL Open Font License 1.1
+
+## 已知限制
+
+- 仅支持 HTTP/HTTPS 直链，不支持 BT / 磁力链接 / 网页视频嗅探。
+- 服务器不支持 Range（无 `Accept-Ranges`）时自动退回单连接下载。
+- 关闭窗口时正在下载的任务会保存断点；再次启动后在列表里重新添加同一 URL 即可续传。
+- 代理：引擎走系统默认网络（不读取 Clash 等代理软件的内部配置）；如需代理，请开启该软件的系统代理。
