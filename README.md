@@ -22,6 +22,7 @@
 - **像素字体**：随项目附带 Fusion Pixel 12px（中文，OFL）与 Press Start 2P（拉丁，OFL），
   运行时注册到进程，不用安装到系统。
 - **支持 HTTP/HTTPS**：不支持 Range 的服务器退回单连接顺序下载，仍可完成。
+- **系统代理兜底**：直连失败时自动改用 Windows 系统代理（如 Clash 的 127.0.0.1:7897）重试；本地地址始终直连；国内直连源不受影响。
 
 ## 运行
 
@@ -129,6 +130,8 @@ python -m PyInstaller --noconfirm --onefile --windowed --name RANGEDL --icon ass
 - 界面层暂停/恢复/删除（`python tools/e2e_pause.py`）：7 项检查全部通过（含断点元数据生成与清理）。
 - 公网 HTTPS 实测：阿里云镜像 41MB 文件，8 线程 12 段，约 11.8s 完成，大小一致。
 - exe 打包验证：`dist\RANGEDL.exe` 运行正常；窗口标题、任务栏图标、任务栏右键菜单标题均为 RANGEDL（不再是 Python/IDLE 的图标与名称）。
+- 系统代理兜底实测：直连被阻断的 URL 自动切换到系统代理后下载成功；国内直连源（阿里云镜像）仍走直连。
+- 速度显示改为 2.5 秒窗口 + 0.5 平滑，避免瞬时低谷导致读数抖动。
 - 本地接管服务（`python tools/e2e_bridge.py`）：8 项检查通过（/ping、/add、拒绝非法 URL、任务出现在列表并完成、SHA256 一致、多段下载）。
 - Chrome 扩展逻辑自测（`node tools/extension_selftest.mjs`）：通过（取消 Chrome 下载并 POST 给 RANGEDL、RANGEDL 不可用时回退 Chrome、blob: 不接管）。
 - 真实浏览器联调（`python tools/e2e_chrome.py`，Playwright Chromium 自动加载扩展）：Chrome 下载被取消并转交 RANGEDL，9 段完成，SHA256 一致（PASS）。注：正式版 Chrome 137+ 忽略命令行 `--load-extension`，仅影响自动化测试；手动在 chrome://extensions 加载扩展不受影响。
@@ -137,5 +140,5 @@ python -m PyInstaller --noconfirm --onefile --windowed --name RANGEDL --icon ass
 - 仅支持 HTTP/HTTPS 直链，不支持 BT / 磁力链接 / 网页视频嗅探。
 - 服务器不支持 Range（无 `Accept-Ranges`）时自动退回单连接下载。
 - 关闭窗口时正在下载的任务会保存断点；再次启动后在列表里重新添加同一 URL 即可续传。
-- 代理：引擎走系统默认网络（不读取 Clash 等代理软件的内部配置）；如需代理，请开启该软件的系统代理。
+- 代理：https 链接直连失败时会自动尝试 Windows 系统代理（如 Clash 开启“系统代理”后的 127.0.0.1:7897）；http 链接与本地地址始终直连；系统代理未开启或不可达时保持直连。
 - Chrome 下载接管需要手动在 chrome://extensions 加载扩展（开发者模式 → 加载已解压的扩展程序）；不要同时启用其它下载接管类扩展。

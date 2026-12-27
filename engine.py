@@ -10,6 +10,7 @@ import http.client
 import json
 import os
 import re
+import socket
 import ssl
 import threading
 import time
@@ -178,7 +179,8 @@ def _filename_from_content_disposition(header: str | None) -> str | None:
     return None
 
 
-def _make_connection(url: str, timeout: float) -> tuple[http.client.HTTPConnection, str]:
+def _make_connection(url: str, timeout: float,
+                     proxy: tuple[str, int] | None = None) -> tuple[http.client.HTTPConnection, str]:
     parts = urlsplit(url)
     scheme = parts.scheme.lower()
     host = parts.hostname
@@ -191,14 +193,83 @@ def _make_connection(url: str, timeout: float) -> tuple[http.client.HTTPConnecti
     path = parts.path or "/"
     if parts.query:
         path += "?" + parts.query
+    use_proxy = (
+        proxy is not None
+        and scheme == "https"
+        and host not in ("localhost", "127.0.0.1", "::1")
+    )
     if scheme == "https":
-        conn: http.client.HTTPConnection = http.client.HTTPSConnection(
-            host, port or 443, timeout=timeout, context=ssl.create_default_context()
-        )
+        if use_proxy:
+            conn: http.client.HTTPConnection = http.client.HTTPSConnection(
+                proxy[0], proxy[1], timeout=timeout, context=ssl.create_default_context()
+            )
+            conn.set_tunnel(host, port or 443)
+        else:
+            conn = http.client.HTTPSConnection(
+                host, port or 443, timeout=timeout, context=ssl.create_default_context()
+            )
     else:
         conn = http.client.HTTPConnection(host, port or 80, timeout=timeout)
     return conn, path
 
+
+def _system_proxy() -> tuple[str, int] | None:
+    """读取 Windows 系统代理（Clash 等开启“系统代理”时写入注册表）。
+    未开启、解析失败或代理端口不可达时返回 None（调用方回退直连）。"""
+    try:
+        import winreg
+        key = winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+        )
+        try:
+            enabled = winreg.QueryValueEx(key, "ProxyEnable")[0]
+        except FileNotFoundError:
+            enabled = 0
+        if not enabled:
+            return None
+        try:
+            server = str(winreg.QueryValueEx(key, "ProxyServer")[0]).strip()
+        except FileNotFoundError:
+            return None
+    except Exception:
+        return None
+    if not server:
+        return None
+    # ProxyServer 形如 "127.0.0.1:7897" 或 "http=127.0.0.1:7897;https=..."
+    candidate = None
+    if "=" in server:
+        for part in server.split(";"):
+            if "=" not in part:
+                continue
+            name, value = part.split("=", 1)
+            name = name.strip().lower()
+            if name in ("https", "http") and value.strip():
+                candidate = value.strip()
+                if name == "https":
+                    break
+    else:
+        candidate = server
+    if not candidate:
+        return None
+    for prefix in ("http://", "https://"):
+        if candidate.lower().startswith(prefix):
+            candidate = candidate[len(prefix):]
+    candidate = candidate.strip("/")
+    host, sep, port_s = candidate.rpartition(":")
+    try:
+        port = int(port_s) if sep else 80
+    except ValueError:
+        return None
+    host = host.strip("[]")
+    if not host:
+        return None
+    try:
+        with socket.create_connection((host, port), timeout=0.8):
+            pass
+    except OSError:
+        return None  # 代理未运行：回退直连
+    return host, port
 
 def _meta_dir(save_dir: str) -> Path:
     return Path(save_dir) / META_DIR_NAME
@@ -252,12 +323,13 @@ def _segments_from_meta(meta: dict, total: int) -> list[Segment] | None:
 
 
 class DownloadManager:
-    def __init__(self, connections: int = 8) -> None:
+    def __init__(self, connections: int = 8, proxy: str | tuple | None = "auto") -> None:
         try:
             value = int(connections)
         except (TypeError, ValueError):
             value = 8
         self._connections = max(1, min(32, value))
+        self._proxy_setting = proxy
         self._lock = threading.RLock()
         self._tasks: dict[str, _Task] = {}
         self._shutdown = False
@@ -269,6 +341,33 @@ class DownloadManager:
 
     def _get_connections(self) -> int:
         return self._connections
+
+    def get_proxy(self) -> tuple[str, int] | None:
+        """返回 https 连接使用的代理 (host, port)。"auto" 跟随 Windows 系统代理；不可用/未开启返回 None。"""
+        setting = self._proxy_setting
+        if setting is None or setting is False or setting == "":
+            return None
+        if setting == "auto":
+            return _system_proxy()
+        if isinstance(setting, (tuple, list)) and len(setting) == 2:
+            try:
+                return str(setting[0]), int(setting[1])
+            except (TypeError, ValueError):
+                return None
+        if isinstance(setting, str):
+            text = setting.strip()
+            if not text:
+                return None
+            for prefix in ("http://", "https://"):
+                if text.lower().startswith(prefix):
+                    text = text[len(prefix):]
+            text = text.strip("/")
+            host, sep, port_s = text.rpartition(":")
+            try:
+                return host.strip("[]"), int(port_s) if sep else 80
+            except ValueError:
+                return None
+        return None
 
     def set_connections(self, n: int) -> None:
         try:
@@ -408,6 +507,7 @@ class _Task:
         self._removed = False
         self._samples: deque[tuple[float, int]] = deque()
         self._last_save = 0.0
+        self._proxy: tuple[str, int] | None = None
 
     # ---------- public-ish task operations ----------
 
@@ -586,7 +686,7 @@ class _Task:
             if self.status != STATUS_DOWNLOADING:
                 return
             self._samples.append((now, self.downloaded))
-            while len(self._samples) > 1 and now - self._samples[0][0] > 1.0:
+            while len(self._samples) > 1 and now - self._samples[0][0] > 2.5:
                 self._samples.popleft()
             if len(self._samples) > 64:
                 self._samples.popleft()
@@ -598,7 +698,7 @@ class _Task:
                 if self.speed <= 0.0:
                     self.speed = rate
                 else:
-                    self.speed = 0.6 * self.speed + 0.4 * rate
+                    self.speed = 0.5 * self.speed + 0.5 * rate
                 if self.speed < 1e-6:
                     self.speed = 0.0
                 if self.total > 0 and self.speed > 0:
@@ -650,12 +750,15 @@ class _Task:
                 self._fail_task(run, f"准备下载失败: {exc}")
 
     def _probe(self, run: _Run) -> _ProbeResult:
+        setting = self._manager._proxy_setting
+        self._proxy = None if setting == "auto" else self._manager.get_proxy()
         url = self.url
+        proxy_tried = False
         for _ in range(6):
             conn: http.client.HTTPConnection | None = None
             resp: http.client.HTTPResponse | None = None
             try:
-                conn, path = _make_connection(url, NETWORK_TIMEOUT)
+                conn, path = _make_connection(url, NETWORK_TIMEOUT, self._proxy)
                 self._register_conn(run, conn)
                 conn.request(
                     "GET",
@@ -721,6 +824,13 @@ class _Task:
             except (OSError, http.client.HTTPException, TimeoutError) as exc:
                 if run.stop.is_set():
                     raise _Stopped() from exc
+                if (self._proxy is None and not proxy_tried
+                        and self._manager._proxy_setting == "auto"):
+                    proxy_tried = True
+                    fallback = _system_proxy()
+                    if fallback is not None:
+                        self._proxy = fallback
+                        continue
                 raise _ProbeError(f"网络错误: {exc}") from exc
             finally:
                 if resp is not None:
@@ -1044,7 +1154,7 @@ class _Task:
         conn: http.client.HTTPConnection | None = None
         resp: http.client.HTTPResponse | None = None
         try:
-            conn, path = _make_connection(self._final_url, NETWORK_TIMEOUT)
+            conn, path = _make_connection(self._final_url, NETWORK_TIMEOUT, self._proxy)
             self._register_conn(run, conn)
             conn.request("GET", path, headers=headers)
             resp = conn.getresponse()
@@ -1186,7 +1296,7 @@ class _Task:
         conn: http.client.HTTPConnection | None = None
         resp: http.client.HTTPResponse | None = None
         try:
-            conn, path = _make_connection(self._final_url, NETWORK_TIMEOUT)
+            conn, path = _make_connection(self._final_url, NETWORK_TIMEOUT, self._proxy)
             self._register_conn(run, conn)
             conn.request("GET", path, headers=headers)
             resp = conn.getresponse()
