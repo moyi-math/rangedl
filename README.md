@@ -1,9 +1,9 @@
-# PIXELDL · 像素风下载器
+# RANGEDL · 多线程分段下载器
 
 一个按 IDM 原理（HTTP Range 动态分段 + 连接复用 + 断点续传）实现的 Windows 桌面下载器，
 界面全部用 tkinter Canvas 自绘成 8-bit 像素风格（像素字体、斜角按钮、分段彩色进度条）。
 
-![PIXELDL 界面预览](assets/ui_preview.png)
+![RANGEDL 界面预览](assets/ui_preview.png)
 
 真实引擎下载中的分段进度条（每段一种颜色）：
 
@@ -25,12 +25,11 @@
 
 ## 运行
 
-需要 Python 3.10+（开发环境 Python 3.13），tkinter 为标准库自带。
+**推荐**：双击 `dist\RANGEDL.exe`（已打包好的单文件程序，约 13 MB，无需安装 Python）。
+也可双击 `run.bat`（优先启动 exe，找不到时回退 `pythonw app.py`）。
 
-- 双击 `run.bat`（用 `pythonw` 启动，无控制台窗口）
-- 或命令行：`python app.py`
-
-演示模式（不联网，假数据）：`set PIXELDL_DEMO=1 && python app.py`
+开发模式（需要 Python 3.10+ 与 tkinter）：`python app.py`
+演示模式（不联网，假数据）：`set RANGEDL_DEMO=1 && python app.py`
 
 ## 使用
 
@@ -58,12 +57,14 @@
 ## 目录结构
 
 ```
-```
 pixel-downloader/
-├─ app.py              # 像素风 tkinter 界面
+├─ app.py              # 像素风 tkinter 界面（入口）
 ├─ engine.py           # 下载引擎（多线程 Range / 动态分段 / 断点续传）
 ├─ test_engine.py      # 引擎自测（本地 HTTP Range 服务器，9 个用例）
-├─ run.bat             # 双击启动（pythonw 无控制台）
+├─ run.bat             # 双击启动（优先 dist\RANGEDL.exe）
+├─ version_info.txt    # 打包 exe 用的版本信息（名称 / 描述）
+├─ dist/
+│  └─ RANGEDL.exe      # 单文件可执行程序（约 13 MB）
 ├─ assets/
 │  ├─ fonts/           # Fusion Pixel 12px (OFL) + Press Start 2P (OFL)
 │  ├─ icon.ico
@@ -77,6 +78,13 @@ pixel-downloader/
 │  └─ e2e_pause.py     # 界面层暂停/恢复/删除验证
 ├─ config.json         # 运行后生成：线程数、上次保存目录
 └─ README.md
+```
+
+## 重新打包 exe
+
+```powershell
+python -m pip install pyinstaller
+python -m PyInstaller --noconfirm --onefile --windowed --name RANGEDL --icon assets/icon.ico --add-data "assets/fonts;assets/fonts" --add-data "assets/icon.ico;assets" --version-file version_info.txt app.py
 ```
 
 ## 断点续传数据
@@ -96,6 +104,7 @@ pixel-downloader/
 - 本地端到端（`python tools/e2e_local.py`）：24MB 随机文件用 8 线程动态分段（9 → 11 段）下载完成，SHA256 一致。
 - 界面层暂停/恢复/删除（`python tools/e2e_pause.py`）：7 项检查全部通过（含断点元数据生成与清理）。
 - 公网 HTTPS 实测：阿里云镜像 41MB 文件，8 线程 12 段，约 11.8s 完成，大小一致。
+- exe 打包验证：`dist\RANGEDL.exe` 运行正常；窗口标题、任务栏图标、任务栏右键菜单标题均为 RANGEDL（不再是 Python/IDLE 的图标与名称）。
 
 ## 已知限制
 - 仅支持 HTTP/HTTPS 直链，不支持 BT / 磁力链接 / 网页视频嗅探。

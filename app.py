@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""PIXELDL — 像素风多线程下载器（tkinter 界面）。
+"""RANGEDL — 多线程分段下载器（tkinter 界面）。
 
 下载引擎见同目录 engine.py（HTTP Range 动态分段 / 连接复用 / 断点续传）。
 """
@@ -17,7 +17,12 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from tkinter import filedialog
 
-APP_DIR = Path(__file__).resolve().parent
+if getattr(sys, "frozen", False):
+    APP_DIR = Path(sys.executable).resolve().parent      # 可写目录：exe 所在目录
+    RES_DIR = Path(getattr(sys, "_MEIPASS", APP_DIR))    # 只读资源目录（打包进 exe）
+else:
+    APP_DIR = Path(__file__).resolve().parent
+    RES_DIR = APP_DIR
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
@@ -107,13 +112,53 @@ def set_dpi_aware() -> None:
         except Exception:
             pass
 
+def set_app_user_model_id() -> None:
+    """给进程一个显式的 AppUserModelID，让任务栏不再显示 pythonw/IDLE 的图标和名字。"""
+    try:
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("RangeDL.Desktop.App")
+    except Exception:
+        pass
+
+
+def apply_window_icon(root: tk.Tk) -> None:
+    """设置窗口与任务栏图标（big + small）。需要在窗口创建后调用。"""
+    icon = RES_DIR / "assets" / "icon.ico"
+    if not icon.exists():
+        return
+    try:
+        root.iconbitmap(str(icon))
+    except Exception:
+        pass
+    try:
+        root.update_idletasks()
+        frame = root.wm_frame()
+        hwnd = int(frame, 16) if frame.lower().startswith("0x") else int(frame)
+        if not hwnd:
+            return
+        user32 = ctypes.windll.user32
+        user32.LoadImageW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_uint,
+                                      ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        user32.LoadImageW.restype = ctypes.c_void_p
+        user32.SendMessageW.argtypes = [ctypes.c_void_p, ctypes.c_uint, ctypes.c_size_t,
+                                        ctypes.c_ssize_t]
+        user32.SendMessageW.restype = ctypes.c_ssize_t
+        WM_SETICON = 0x0080
+        IMAGE_ICON = 1
+        LR_LOADFROMFILE = 0x10
+        for size, which in ((16, 0), (32, 1)):
+            hicon = user32.LoadImageW(None, str(icon), IMAGE_ICON, size, size, LR_LOADFROMFILE)
+            if hicon:
+                user32.SendMessageW(hwnd, WM_SETICON, which, hicon)
+    except Exception:
+        pass
+
 
 def register_fonts() -> tuple[str, str]:
     """把 assets/fonts 下的 ttf 注册到当前进程（无需安装到系统）。"""
     fams = set(tkfont.families())
     pixel_name = "Fusion Pixel 12px Prop zh-Hans"
     latin_name = "Press Start 2P"
-    font_dir = APP_DIR / "assets" / "fonts"
+    font_dir = RES_DIR / "assets" / "fonts"
     files = {
         "fusion-pixel-12px-proportional-zh_hans.ttf": pixel_name,
         "PressStart2P-Regular.ttf": latin_name,
@@ -297,7 +342,7 @@ class PixelButton(tk.Canvas):
 
 # ---------------------------------------------------------------- 演示引擎 ----
 class DemoManager:
-    """PIXELDL_DEMO=1 或引擎缺失时用来预览界面的假引擎。"""
+    """RANGEDL_DEMO=1 或引擎缺失时用来预览界面的假引擎。"""
 
     def __init__(self, connections: int = 8):
         self.connections = connections
@@ -446,16 +491,10 @@ class App:
     # ---------------------------------------------- UI 构建
     def _build_ui(self) -> None:
         r = self.root
-        r.title("PIXELDL · 像素下载器")
+        r.title("RANGEDL · 多线程分段下载器")
         r.configure(bg=BG0)
         r.geometry("1180x760+40+20")
         r.minsize(960, 600)
-        icon = APP_DIR / "assets" / "icon.ico"
-        if icon.exists():
-            try:
-                r.iconbitmap(default=str(icon))
-            except Exception:
-                pass
 
         # 顶部横幅
         self.banner = tk.Canvas(r, height=78, bg=BG0, highlightthickness=0, bd=0)
@@ -503,7 +542,7 @@ class App:
         self.footer.pack(fill="x", side="bottom")
         self.foot_left = tk.Label(self.footer, text="", bg=BG1, fg=DIM, font=F_BODY)
         self.foot_left.pack(side="left", padx=14, pady=4)
-        self.foot_right = tk.Label(self.footer, text="PIXELDL v1.0 · HTTP Range 动态分段引擎",
+        self.foot_right = tk.Label(self.footer, text="RANGEDL v1.0 · HTTP Range 动态分段引擎",
                                    bg=BG1, fg=DIM2, font=F_BODY)
         self.foot_right.pack(side="right", padx=14, pady=4)
 
@@ -554,7 +593,7 @@ class App:
     def _flash_status(self, msg: str) -> None:
         self.foot_right.configure(text="▲ " + msg, fg=YEL)
         self.root.after(3500, lambda: self.foot_right.configure(
-            text="PIXELDL v1.0 · HTTP Range 动态分段引擎", fg=DIM2))
+            text="RANGEDL v1.0 · HTTP Range 动态分段引擎", fg=DIM2))
 
     def _change_threads(self, delta: int) -> None:
         n = max(1, min(32, self._connections + delta))
@@ -644,9 +683,9 @@ class App:
         # 像素 logo：下载箭头（16x16 网格，每格 2px）
         self._draw_logo(cv, 18, 20)
         # 标题 + 阴影
-        cv.create_text(62 + 2, 24 + 2, text="PIXELDL", font=F_TITLE, fill=LINE_D, anchor="w")
-        cv.create_text(62, 24, text="PIXELDL", font=F_TITLE, fill=YEL, anchor="w")
-        cv.create_text(62, 50, text="像素多线程下载器 · HTTP Range 动态分段", font=F_BODY,
+        cv.create_text(62 + 2, 24 + 2, text="RANGEDL", font=F_TITLE, fill=LINE_D, anchor="w")
+        cv.create_text(62, 24, text="RANGEDL", font=F_TITLE, fill=YEL, anchor="w")
+        cv.create_text(62, 50, text="多线程分段下载器 · HTTP Range 动态分段", font=F_BODY,
                        fill=DIM, anchor="w")
         # 线程数控件
         cx = w - 336
@@ -754,7 +793,7 @@ class App:
         cv.create_rectangle(cx - 6, cy + 7, cx + 6, cy + 10, fill=YEL, outline="")
         cv.create_text(cx, cy + 40, text="还没有任务，输入一个 URL 开始下载吧", font=F_BOLD,
                        fill=DIM, anchor="center")
-        cv.create_text(cx, cy + 62, text="同上 IDM 原理：多线程 Range 动态分段 · 断点续传", font=F_BODY,
+        cv.create_text(cx, cy + 62, text="IDM 同款原理：多线程 Range 动态分段 · 断点续传", font=F_BODY,
                        fill=DIM2, anchor="center")
 
     def _draw_task_row(self, cv: tk.Canvas, x: float, y: float, w: float, t: TaskInfo) -> None:
@@ -917,14 +956,14 @@ class App:
 
 def main() -> None:
     set_dpi_aware()
-    demo = os.environ.get("PIXELDL_DEMO") == "1"
+    demo = os.environ.get("RANGEDL_DEMO") == "1" or os.environ.get("PIXELDL_DEMO") == "1"
     root = tk.Tk()
     root.withdraw()
     init_fonts(root)
-    # 在字体初始化后重新赋给按钮默认字体
     app = App(root, demo=demo)
     root.protocol("WM_DELETE_WINDOW", app.on_close)
     root.deiconify()
+    apply_window_icon(root)
     root.mainloop()
 
 

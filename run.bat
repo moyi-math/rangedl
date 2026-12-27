@@ -1,4 +1,8 @@
 @echo off
-rem PIXELDL launcher (no console window)
+rem RANGEDL launcher
 cd /d "%~dp0"
-start "" pythonw app.py
+if exist "dist\RANGEDL.exe" (
+  start "" "dist\RANGEDL.exe"
+) else (
+  start "" pythonw app.py
+)

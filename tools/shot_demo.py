@@ -1,5 +1,5 @@
 import os, sys
-os.environ["PIXELDL_DEMO"] = "1"
+os.environ["RANGEDL_DEMO"] = "1"
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
 os.chdir(ROOT)
@@ -8,6 +8,7 @@ import app as A
 from PIL import ImageGrab
 
 A.set_dpi_aware()
+A.set_app_user_model_id()
 root = tk.Tk()
 root.withdraw()
 A.init_fonts(root)
@@ -15,6 +16,7 @@ a = A.App(root, demo=True)
 root.protocol("WM_DELETE_WINDOW", a.on_close)
 root.geometry("1180x760+40+20")
 root.deiconify()
+A.apply_window_icon(root)
 root.lift()
 root.attributes("-topmost", True)
 
