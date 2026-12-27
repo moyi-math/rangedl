@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import time
+import queue
 import tkinter as tk
 import tkinter.font as tkfont
 from dataclasses import dataclass, field
@@ -32,6 +33,12 @@ STATUS_PAUSED = "paused"
 STATUS_DONE = "done"
 STATUS_ERROR = "error"
 
+
+try:
+    from bridge import BridgeServer, DEFAULT_PORT as BRIDGE_PORT  # type: ignore
+except Exception:  # 桥接模块缺失时界面仍可用，只是不能接管浏览器下载
+    BridgeServer = None  # type: ignore
+    BRIDGE_PORT = 53996
 try:
     from engine import DownloadManager, Segment, TaskInfo  # type: ignore
 except Exception:  # 引擎尚未就绪时也能预览界面
@@ -471,6 +478,15 @@ class App:
 
         self._build_ui()
         self._bind_events()
+        self._incoming: "queue.Queue[str]" = queue.Queue()
+        self.bridge = None
+        if BridgeServer is not None and not self.demo:
+            try:
+                b = BridgeServer(self._incoming.put)
+                if b.start():
+                    self.bridge = b
+            except Exception:
+                self.bridge = None
         self._tick()
 
     # ---------------------------------------------- 配置
@@ -935,16 +951,37 @@ class App:
         n_err = sum(1 for t in self.tasks if t.status == STATUS_ERROR)
         n_run = sum(1 for t in self.tasks if t.status in (STATUS_DOWNLOADING, STATUS_QUEUED))
         self.foot_left.configure(
-            text=f"任务 {total}  ·  进行中 {n_run}  ·  已完成 {n_done}  ·  失败 {n_err}")
+            text=f"任务 {total}  ·  进行中 {n_run}  ·  已完成 {n_done}  ·  失败 {n_err}  ·  浏览器接管: " + ('在线' if (self.bridge and self.bridge.running) else '未开启'))
 
     def _tick(self) -> None:
+        self._drain_incoming()
         self._refresh()
         self._tick_id = self.root.after(150, self._tick)
+
+    def _drain_incoming(self) -> None:
+        """在主线程处理浏览器扩展经本地桥接发来的下载请求。"""
+        while True:
+            try:
+                url = self._incoming.get_nowait()
+            except queue.Empty:
+                break
+            save_dir = self.dir_var.get().strip() or str(Path.home() / "Downloads")
+            try:
+                Path(save_dir).mkdir(parents=True, exist_ok=True)
+                self.manager.add(url, save_dir)
+                self._flash_status("已接管浏览器下载：" + ellipsize(url, F_BODY, 600))
+            except Exception as exc:
+                self._flash_status(f"接管下载失败：{exc}")
 
     def on_close(self) -> None:
         try:
             if self._tick_id:
                 self.root.after_cancel(self._tick_id)
+        except Exception:
+            pass
+        try:
+            if getattr(self, "bridge", None) is not None:
+                self.bridge.stop()
         except Exception:
             pass
         try:

@@ -41,6 +41,24 @@
    - `✕`：移除任务（未完成的任务会删除已下载的临时文件；已完成的任务只从列表移除）。
 5. 底部状态栏显示任务统计；左下角显示单个任务速度，横幅右上角显示总速度。
 
+## Chrome 下载接管
+
+RANGEDL 运行后会在本机 `127.0.0.1:53996` 开一个只对回环地址开放的接收服务（界面底部状态栏显示「浏览器接管: 在线」）。配合随项目提供的 Chrome 扩展，Chrome 里点下载会自动转交给 RANGEDL。
+
+### 安装扩展
+1. 打开 `chrome://extensions`，打开右上角「开发者模式」。
+2. 点「加载已解压的扩展程序」，选择项目里的 `extensions\chrome` 文件夹。
+3. **停用其它下载接管类扩展** —— 尤其是 IDM 的「IDM Integration Module」，否则 IDM 会抢先接管下载，轮不到 RANGEDL（IDM 的 Chrome 集成通过注册表外部扩展 `ngpampappnmepgilojfohadhhmbhlaek` → `IDMGCExt.crx` 注入到所有 Chrome 用户配置）。
+4. 在 `chrome://settings/downloads` 关闭「下载前询问每个文件的保存位置」。
+
+### 使用
+- 保持 RANGEDL 运行，在 Chrome 下载任意 http/https 文件 → Chrome 的下载被取消并自动出现在 RANGEDL 任务列表（保存到界面 DIR 栏当前目录）。
+- RANGEDL 没运行时：扩展会把下载还给 Chrome（扩展图标显示红色 `!` 徽标）。
+- 不接管：`blob:` / `data:` 类下载（网页在线播放流）等。
+
+### 原理
+Chrome 扩展监听 `chrome.downloads.onCreated`：取消 Chrome 自己的下载 → `POST http://127.0.0.1:53996/add` → RANGEDL 界面线程从队列取任务交给下载引擎；端口不通时回退到 Chrome 原生下载。
+
 ## 下载原理（与 IDM 相同）
 
 1. **探测**：先发一个 `Range: bytes=0-0` 请求探测总大小与是否支持分段（`206` + `Content-Range`）。
@@ -71,11 +89,17 @@ pixel-downloader/
 │  ├─ ui_preview.png   # 演示数据界面截图
 │  ├─ ui_empty.png     # 空状态截图
 │  └─ e2e_*.png        # 真实引擎下载中 / 暂停 / 完成截图
+├─ bridge.py           # 本地接管服务（127.0.0.1:53996），接收 Chrome 扩展请求
+├─ extensions/
+│  └─ chrome/          # Chrome MV3 扩展（manifest.json + background.js + icons）
 ├─ tools/
 │  ├─ shot_demo.py     # 渲染演示界面并截图（PIL）
 │  ├─ shot_empty.py    # 空状态截图
 │  ├─ e2e_local.py     # 本地 Range 服务器端到端下载验证
-│  └─ e2e_pause.py     # 界面层暂停/恢复/删除验证
+│  ├─ e2e_pause.py     # 界面层暂停/恢复/删除验证
+│  ├─ e2e_bridge.py    # 本地接管服务端到端验证（模拟 Chrome 扩展调用）
+│  ├─ e2e_chrome.py    # 真实 Chrome 接管联调（需已装 Chrome、无其它下载扩展抢占）
+│  └─ extension_selftest.mjs  # Chrome 扩展逻辑自测（node）
 ├─ config.json         # 运行后生成：线程数、上次保存目录
 └─ README.md
 ```
@@ -105,9 +129,13 @@ python -m PyInstaller --noconfirm --onefile --windowed --name RANGEDL --icon ass
 - 界面层暂停/恢复/删除（`python tools/e2e_pause.py`）：7 项检查全部通过（含断点元数据生成与清理）。
 - 公网 HTTPS 实测：阿里云镜像 41MB 文件，8 线程 12 段，约 11.8s 完成，大小一致。
 - exe 打包验证：`dist\RANGEDL.exe` 运行正常；窗口标题、任务栏图标、任务栏右键菜单标题均为 RANGEDL（不再是 Python/IDLE 的图标与名称）。
+- 本地接管服务（`python tools/e2e_bridge.py`）：8 项检查通过（/ping、/add、拒绝非法 URL、任务出现在列表并完成、SHA256 一致、多段下载）。
+- Chrome 扩展逻辑自测（`node tools/extension_selftest.mjs`）：通过（取消 Chrome 下载并 POST 给 RANGEDL、RANGEDL 不可用时回退 Chrome、blob: 不接管）。
+- 真实 Chrome 联调：本机 Chrome 里已存在 IDM 的外部扩展（IDM Integration Module），测试下载被它抢先接管并弹出 IDM —— 需先在 Chrome 中禁用该扩展后复测。
 
 ## 已知限制
 - 仅支持 HTTP/HTTPS 直链，不支持 BT / 磁力链接 / 网页视频嗅探。
 - 服务器不支持 Range（无 `Accept-Ranges`）时自动退回单连接下载。
 - 关闭窗口时正在下载的任务会保存断点；再次启动后在列表里重新添加同一 URL 即可续传。
 - 代理：引擎走系统默认网络（不读取 Clash 等代理软件的内部配置）；如需代理，请开启该软件的系统代理。
+- Chrome 下载接管需要手动加载扩展；Chrome 中必须停用 IDM 等其它下载接管类扩展，否则会被它们抢先拦截。
