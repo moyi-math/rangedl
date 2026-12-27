@@ -5,6 +5,7 @@
 """
 import hashlib
 import http.server
+import glob
 import os
 import shutil
 import subprocess
@@ -12,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+import json
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -77,12 +79,29 @@ app.dir_var.set(SAVE_DIR)
 app._save_dir = SAVE_DIR
 print("bridge running:", bool(app.bridge and app.bridge.running))
 
-CHROME = r"C:\Program Files\Google\Chrome\Application\chrome.exe"
-if not os.path.exists(CHROME):
-    print("chrome not found")
+def pick_chrome() -> str:
+    """优先 Playwright Chromium（正式版 Chrome 137+ 会忽略 --load-extension）。"""
+    cands = sorted(glob.glob(os.path.expandvars(
+        r"%LOCALAPPDATA%\ms-playwright\chromium-*\chrome-win64\chrome.exe")), reverse=True)
+    cands.append(r"C:\Program Files\Google\Chrome\Application\chrome.exe")
+    for c in cands:
+        if os.path.exists(c):
+            return c
+    return ""
+
+
+CHROME = pick_chrome()
+if not CHROME:
+    print("no chrome/chromium found")
     sys.exit(0)
+print("using browser:", CHROME)
 PROFILE = tempfile.mkdtemp(prefix="rangedl_chrome_profile_")
 EXT = os.path.join(ROOT, "extensions", "chrome")
+
+# 让临时 profile 的下载目录指向测试临时目录（避免污染用户的 Downloads）
+os.makedirs(os.path.join(PROFILE, "Default"), exist_ok=True)
+with open(os.path.join(PROFILE, "Default", "Preferences"), "w", encoding="utf-8") as _prefs:
+    json.dump({"download": {"default_directory": SAVE_DIR, "prompt_for_download": False}}, _prefs)
 cmd = [
     CHROME,
     f"--user-data-dir={PROFILE}",
@@ -91,9 +110,12 @@ cmd = [
     "--no-first-run", "--no-default-browser-check", "--disable-sync",
     "--no-proxy-server",
     "--disable-features=DownloadBubble",
-    f"http://127.0.0.1:{port}/file.bin",
+    "about:blank",
 ]
 proc = subprocess.Popen(cmd)
+time.sleep(4)  # 等扩展加载完成（首次启动时 service worker 需要一点时间）
+subprocess.Popen([CHROME, f"--user-data-dir={PROFILE}", "--no-proxy-server",
+                  f"http://127.0.0.1:{port}/file.bin"])
 t0 = time.time()
 
 
@@ -131,7 +153,7 @@ def poll():
             print("error:", t.error)
             finish(False)
             return
-    if time.time() - t0 > 40:
+    if time.time() - t0 > 25:
         print("TIMEOUT - Chrome download was not intercepted. requests seen:", CHROME_SEEN[:4])
         finish(False)
         return

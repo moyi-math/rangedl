@@ -48,7 +48,7 @@ RANGEDL 运行后会在本机 `127.0.0.1:53996` 开一个只对回环地址开�
 ### 安装扩展
 1. 打开 `chrome://extensions`，打开右上角「开发者模式」。
 2. 点「加载已解压的扩展程序」，选择项目里的 `extensions\chrome` 文件夹。
-3. **停用其它下载接管类扩展** —— 尤其是 IDM 的「IDM Integration Module」，否则 IDM 会抢先接管下载，轮不到 RANGEDL（IDM 的 Chrome 集成通过注册表外部扩展 `ngpampappnmepgilojfohadhhmbhlaek` → `IDMGCExt.crx` 注入到所有 Chrome 用户配置）。
+3. 不要同时启用其它下载接管类扩展（例如 IDM Integration Module），否则会被抢先拦截；RANGEDL 的扩展要独占“下载接管”。
 4. 在 `chrome://settings/downloads` 关闭「下载前询问每个文件的保存位置」。
 
 ### 使用
@@ -98,7 +98,7 @@ pixel-downloader/
 │  ├─ e2e_local.py     # 本地 Range 服务器端到端下载验证
 │  ├─ e2e_pause.py     # 界面层暂停/恢复/删除验证
 │  ├─ e2e_bridge.py    # 本地接管服务端到端验证（模拟 Chrome 扩展调用）
-│  ├─ e2e_chrome.py    # 真实 Chrome 接管联调（需已装 Chrome、无其它下载扩展抢占）
+│  ├─ e2e_chrome.py    # 真实浏览器接管联调（自动加载扩展，使用 Playwright Chromium）
 │  └─ extension_selftest.mjs  # Chrome 扩展逻辑自测（node）
 ├─ config.json         # 运行后生成：线程数、上次保存目录
 └─ README.md
@@ -131,11 +131,11 @@ python -m PyInstaller --noconfirm --onefile --windowed --name RANGEDL --icon ass
 - exe 打包验证：`dist\RANGEDL.exe` 运行正常；窗口标题、任务栏图标、任务栏右键菜单标题均为 RANGEDL（不再是 Python/IDLE 的图标与名称）。
 - 本地接管服务（`python tools/e2e_bridge.py`）：8 项检查通过（/ping、/add、拒绝非法 URL、任务出现在列表并完成、SHA256 一致、多段下载）。
 - Chrome 扩展逻辑自测（`node tools/extension_selftest.mjs`）：通过（取消 Chrome 下载并 POST 给 RANGEDL、RANGEDL 不可用时回退 Chrome、blob: 不接管）。
-- 真实 Chrome 联调：本机 Chrome 里已存在 IDM 的外部扩展（IDM Integration Module），测试下载被它抢先接管并弹出 IDM —— 需先在 Chrome 中禁用该扩展后复测。
+- 真实浏览器联调（`python tools/e2e_chrome.py`，Playwright Chromium 自动加载扩展）：Chrome 下载被取消并转交 RANGEDL，9 段完成，SHA256 一致（PASS）。注：正式版 Chrome 137+ 忽略命令行 `--load-extension`，仅影响自动化测试；手动在 chrome://extensions 加载扩展不受影响。
 
 ## 已知限制
 - 仅支持 HTTP/HTTPS 直链，不支持 BT / 磁力链接 / 网页视频嗅探。
 - 服务器不支持 Range（无 `Accept-Ranges`）时自动退回单连接下载。
 - 关闭窗口时正在下载的任务会保存断点；再次启动后在列表里重新添加同一 URL 即可续传。
 - 代理：引擎走系统默认网络（不读取 Clash 等代理软件的内部配置）；如需代理，请开启该软件的系统代理。
-- Chrome 下载接管需要手动加载扩展；Chrome 中必须停用 IDM 等其它下载接管类扩展，否则会被它们抢先拦截。
+- Chrome 下载接管需要手动在 chrome://extensions 加载扩展（开发者模式 → 加载已解压的扩展程序）；不要同时启用其它下载接管类扩展。
