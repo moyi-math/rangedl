@@ -5,6 +5,10 @@
 
 ![PIXELDL 界面预览](assets/ui_preview.png)
 
+真实引擎下载中的分段进度条（每段一种颜色）：
+
+![下载中](assets/e2e_downloading.png)
+
 ## 特性
 
 - **动态分段多线程下载**：初始 1 段，新连接可用时把最大未完成段对半切分（in-half division），
@@ -54,16 +58,23 @@
 ## 目录结构
 
 ```
+```
 pixel-downloader/
 ├─ app.py              # 像素风 tkinter 界面
 ├─ engine.py           # 下载引擎（多线程 Range / 动态分段 / 断点续传）
-├─ test_engine.py      # 引擎自测（本地 HTTP Range 服务器）
-├─ run.bat             # 双击启动
+├─ test_engine.py      # 引擎自测（本地 HTTP Range 服务器，9 个用例）
+├─ run.bat             # 双击启动（pythonw 无控制台）
 ├─ assets/
 │  ├─ fonts/           # Fusion Pixel 12px (OFL) + Press Start 2P (OFL)
 │  ├─ icon.ico
-│  ├─ ui_preview.png
-│  └─ ui_empty.png
+│  ├─ ui_preview.png   # 演示数据界面截图
+│  ├─ ui_empty.png     # 空状态截图
+│  └─ e2e_*.png        # 真实引擎下载中 / 暂停 / 完成截图
+├─ tools/
+│  ├─ shot_demo.py     # 渲染演示界面并截图（PIL）
+│  ├─ shot_empty.py    # 空状态截图
+│  ├─ e2e_local.py     # 本地 Range 服务器端到端下载验证
+│  └─ e2e_pause.py     # 界面层暂停/恢复/删除验证
 ├─ config.json         # 运行后生成：线程数、上次保存目录
 └─ README.md
 ```
@@ -79,8 +90,14 @@ pixel-downloader/
 - **Fusion Pixel Font 12px**（TakWolf）— SIL Open Font License 1.1，见 `assets/fonts/OFL-fusion-pixel.txt`
 - **Press Start 2P**（CodeMan38）— SIL Open Font License 1.1
 
-## 已知限制
+## 验证记录
 
+- 引擎单元测试 `python -m unittest test_engine -v`：9/9 通过（多连接 SHA256、不支持 Range 退化、暂停续传、重启续传、404、重名文件、快照独立性、Content-Disposition、503 重试）。
+- 本地端到端（`python tools/e2e_local.py`）：24MB 随机文件用 8 线程动态分段（9 → 11 段）下载完成，SHA256 一致。
+- 界面层暂停/恢复/删除（`python tools/e2e_pause.py`）：7 项检查全部通过（含断点元数据生成与清理）。
+- 公网 HTTPS 实测：阿里云镜像 41MB 文件，8 线程 12 段，约 11.8s 完成，大小一致。
+
+## 已知限制
 - 仅支持 HTTP/HTTPS 直链，不支持 BT / 磁力链接 / 网页视频嗅探。
 - 服务器不支持 Range（无 `Accept-Ranges`）时自动退回单连接下载。
 - 关闭窗口时正在下载的任务会保存断点；再次启动后在列表里重新添加同一 URL 即可续传。

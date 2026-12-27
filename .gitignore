@@ -2,4 +2,3 @@ __pycache__/
 *.pyc
 config.json
 .pixeldl/
-_shot*.py

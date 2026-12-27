@@ -321,27 +321,28 @@ class DemoManager:
             id="demo1", url="https://releases.ubuntu.com/24.04/ubuntu-24.04.1-desktop-amd64.iso",
             save_dir=str(Path.home() / "Downloads"), filename="ubuntu-24.04.1-desktop-amd64.iso",
             total=total1, downloaded=int(total1 * 0.36),
-            status=STATUS_DOWNLOADING, speed=48_200_000.0,
+            status=STATUS_DOWNLOADING, speed=48_200_000.0, eta=70.2, error="",
             segments=segs(total1, [0.72, 0.55, 0.40, 0.28, 0.18, 0.09, 0.02, 0.0])))
         total2 = 1_480_000_000
         self._tasks.append(TaskInfo(
             id="demo2", url="https://example.com/episode-07-1080p.mp4",
             save_dir=str(Path.home() / "Downloads"), filename="episode-07-1080p.mp4",
             total=total2, downloaded=int(total2 * 0.42),
-            status=STATUS_PAUSED, speed=0.0,
+            status=STATUS_PAUSED, speed=0.0, eta=None, error="",
             segments=segs(total2, [0.93, 0.71, 0.40, 0.12])))
         total3 = 366_000_000
         self._tasks.append(TaskInfo(
             id="demo3", url="https://example.com/blender-4.2.3-windows-x64.zip",
             save_dir=str(Path.home() / "Downloads"), filename="blender-4.2.3-windows-x64.zip",
-            total=total3, downloaded=total3, status=STATUS_DONE, speed=0.0,
+            total=total3, downloaded=total3, status=STATUS_DONE, speed=0.0, eta=None, error="",
             segments=segs(total3, [1.0])))
         total4 = 28_000_000
         self._tasks.append(TaskInfo(
             id="demo4", url="https://example.com/broken-link.zip",
             save_dir=str(Path.home() / "Downloads"), filename="broken-link.zip",
-            total=total4, downloaded=3_100_000, status=STATUS_ERROR, speed=0.0,
-            error="连接超时：服务器没有响应 (重试 3 次后放弃)"))
+            total=total4, downloaded=3_100_000, status=STATUS_ERROR, speed=0.0, eta=None,
+            error="连接超时：服务器没有响应 (重试 3 次后放弃)",
+            segments=segs(total4, [0.11])))
 
     def set_connections(self, n: int) -> None:
         self.connections = max(1, min(32, int(n)))
@@ -353,7 +354,7 @@ class DemoManager:
         segs = [Segment(0, total - 1, 0)]
         self._tasks.insert(0, TaskInfo(
             id=tid, url=url, save_dir=save_dir, filename=name, total=total, downloaded=0,
-            status=STATUS_DOWNLOADING, speed=0.0, segments=segs))
+            status=STATUS_DOWNLOADING, speed=0.0, eta=None, error="", segments=segs))
         return tid
 
     def pause(self, tid: str) -> None:
